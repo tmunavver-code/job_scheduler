@@ -1,0 +1,11 @@
+build/
+*.o
+concurrent_jobs
+tsan_check
+asan_check
+*.dSYM/
+.DS_Store
+
+# interview prep notes - kept on the Desktop, not part of the project
+Job_Scheduler_Interview_Prep_Notes.pdf
+notes_src/

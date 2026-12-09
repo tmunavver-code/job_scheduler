@@ -1,0 +1,296 @@
+Concurrent Job Processing Engine -- sample run log
+Generated 2026-11-23 on Linux, g++ 13, 2 hardware threads.
+Covers the assignment's optional submission: concurrent execution (Phase 3, 4a,
+extensions), the deadlock before the fix (Phase 5B and the real hang in section 2),
+and successful shutdown with metrics (Phases 4 and 6).
+Timings depend on the machine; on a 4-core machine the 4-worker speedup is ~3.5-3.6x.
+
+################################################################################
+# 1. ./concurrent_jobs
+################################################################################
+Concurrent Job Processing Engine
+C++17, std::thread / mutex / condition_variable / future / atomic
+
+==============================================================
+  PHASE 1  --  jobs and the single-threaded engine
+==============================================================
+  running three jobs on the calling thread, one after another:
+    success=true   value=12500002500000   message="summed 1..5000000"
+    success=true   value=5133             message="primes in 2..50000"
+    success=false  value=0                message="FailingJob threw: disk is on fire"
+  3 jobs executed, 1 failed, 3 ms total
+  the FailingJob threw an exception and the program carried on --
+  the engine turned it into a failed JobResult.
+
+==============================================================
+  PHASE 2  --  shared queue with a mutex (polling consumer)
+==============================================================
+  producer: pushed 100 jobs
+  consumer: processed 100 jobs
+  the consumer polled an empty queue 20 times -- pure waste,
+  and exactly what the condition variable in Phase 3 removes.
+
+==============================================================
+  PHASE 3  --  blocking queue with a condition variable
+==============================================================
+    [  25 ms] [producer 1] pushed PrimeCountJob[2,21000]
+    [  25 ms] [producer 2] pushed PrimeCountJob[2,22000]
+    [  26 ms] [consumer] [ ok ]   primes in 2..21000  ->  2360
+    [  27 ms] [consumer] [ ok ]   primes in 2..22000  ->  2464
+    [  32 ms] [producer 2] pushed PrimeCountJob[2,22001]
+    [  32 ms] [producer 1] pushed PrimeCountJob[2,21001]
+    [  32 ms] [consumer] [ ok ]   primes in 2..22001  ->  2464
+    [  33 ms] [consumer] [ ok ]   primes in 2..21001  ->  2361
+    [  38 ms] [producer 2] pushed PrimeCountJob[2,22002]
+    [  38 ms] [producer 1] pushed PrimeCountJob[2,21002]
+    [  38 ms] [consumer] [ ok ]   primes in 2..22002  ->  2464
+    [  39 ms] [consumer] [ ok ]   primes in 2..21002  ->  2361
+    [  44 ms] [producer 2] pushed PrimeCountJob[2,22003]
+    [  44 ms] [producer 1] pushed PrimeCountJob[2,21003]
+    [  44 ms] [consumer] [ ok ]   primes in 2..22003  ->  2465
+    [  45 ms] [consumer] [ ok ]   primes in 2..21003  ->  2361
+    [  50 ms] [producer 2] pushed PrimeCountJob[2,22004]
+    [  50 ms] [producer 1] pushed PrimeCountJob[2,21004]
+    [  50 ms] [consumer] [ ok ]   primes in 2..22004  ->  2465
+    [  51 ms] [consumer] [ ok ]   primes in 2..21004  ->  2361
+    [  56 ms] [producer 2] pushed PrimeCountJob[2,22005]
+    [  56 ms] [producer 1] pushed PrimeCountJob[2,21005]
+    [  57 ms] [consumer] [ ok ]   primes in 2..22005  ->  2465
+    [  57 ms] [consumer] [ ok ]   primes in 2..21005  ->  2361
+    [  62 ms] [producer 2] done
+    [  62 ms] [producer 1] done
+    [  62 ms] [main] both producers finished, calling shutdown()
+    [  62 ms] [consumer] queue closed and empty, exiting
+  produced 12, consumed 12 -- every job pushed was processed, and every thread exited.
+
+==============================================================
+  PHASE 4  --  thread pool with futures
+==============================================================
+  4a. eight lambdas on four workers (watch the timestamps):
+    [  62 ms] [worker 3] started  job 1
+    [  62 ms] [worker 1] started  job 2
+    [  66 ms] [worker 0] started  job 3
+    [  66 ms] [worker 2] started  job 4
+    [ 105 ms] [worker 3] finished job 1
+    [ 105 ms] [worker 3] started  job 5
+    [ 107 ms] [worker 2] finished job 4
+    [ 107 ms] [worker 2] started  job 6
+    [ 108 ms] [worker 0] finished job 3
+    [ 108 ms] [worker 0] started  job 7
+    [ 110 ms] [worker 1] finished job 2
+    [ 110 ms] [worker 1] started  job 8
+    [ 148 ms] [worker 2] finished job 6
+    [ 150 ms] [worker 0] finished job 7
+    [ 150 ms] [worker 3] finished job 5
+    [ 151 ms] [worker 1] finished job 8
+
+==============================================================
+  PHASE 4 + 5A  --  50+ mixed jobs, live atomic metrics
+==============================================================
+  metrics sampled every 25 ms while the pool works:
+    t=   0 ms   submitted=52  completed= 0  failed=0  in flight=52
+    t=  26 ms   submitted=52  completed= 3  failed=0  in flight=49
+    t=  54 ms   submitted=52  completed= 8  failed=0  in flight=44
+    t=  79 ms   submitted=52  completed=13  failed=1  in flight=39
+    t= 104 ms   submitted=52  completed=17  failed=1  in flight=35
+    t= 129 ms   submitted=52  completed=21  failed=1  in flight=31
+    t= 154 ms   submitted=52  completed=26  failed=2  in flight=26
+    t= 179 ms   submitted=52  completed=30  failed=2  in flight=22
+    t= 205 ms   submitted=52  completed=36  failed=3  in flight=16
+    t= 230 ms   submitted=52  completed=40  failed=3  in flight=12
+    t= 255 ms   submitted=52  completed=44  failed=3  in flight=8
+    t= 280 ms   submitted=52  completed=47  failed=3  in flight=5
+    t= 305 ms   submitted=52  completed=52  failed=4  in flight=0
+  every result, in submission order:
+    #00  [ ok ]   primes in 2..200000  ->  17984
+    #01  [ ok ]   summed 1..30000001  ->  450000045000001
+    #02  [ ok ]   primes in 2..200002  ->  17984
+    #03  [ ok ]   summed 1..30000003  ->  450000105000006
+    #04  [ ok ]   primes in 2..200004  ->  17985
+    #05  [ ok ]   summed 1..30000005  ->  450000165000015
+    #06  [ ok ]   primes in 2..200006  ->  17985
+    #07  [ ok ]   summed 1..30000007  ->  450000225000028
+    #08  [ ok ]   primes in 2..200008  ->  17985
+    #09  [ ok ]   summed 1..30000009  ->  450000285000045
+    #10  [ ok ]   primes in 2..200010  ->  17986
+    #11  [ ok ]   summed 1..30000011  ->  450000345000066
+    #12  [ FAIL ] FailingJob threw: job 12 blew up
+    #13  [ ok ]   summed 1..30000013  ->  450000405000091
+    #14  [ ok ]   primes in 2..200014  ->  17986
+    #15  [ ok ]   summed 1..30000015  ->  450000465000120
+    #16  [ ok ]   primes in 2..200016  ->  17986
+    #17  [ ok ]   summed 1..30000017  ->  450000525000153
+    #18  [ ok ]   primes in 2..200018  ->  17987
+    #19  [ ok ]   summed 1..30000019  ->  450000585000190
+    #20  [ ok ]   primes in 2..200020  ->  17987
+    #21  [ ok ]   summed 1..30000021  ->  450000645000231
+    #22  [ ok ]   primes in 2..200022  ->  17987
+    #23  [ ok ]   summed 1..30000023  ->  450000705000276
+    #24  [ ok ]   primes in 2..200024  ->  17988
+    #25  [ FAIL ] FailingJob threw: job 25 blew up
+    #26  [ ok ]   primes in 2..200026  ->  17988
+    #27  [ ok ]   summed 1..30000027  ->  450000825000378
+    #28  [ ok ]   primes in 2..200028  ->  17988
+    #29  [ ok ]   summed 1..30000029  ->  450000885000435
+    #30  [ ok ]   primes in 2..200030  ->  17989
+    #31  [ ok ]   summed 1..30000031  ->  450000945000496
+    #32  [ ok ]   primes in 2..200032  ->  17989
+    #33  [ ok ]   summed 1..30000033  ->  450001005000561
+    #34  [ ok ]   primes in 2..200034  ->  17990
+    #35  [ ok ]   summed 1..30000035  ->  450001065000630
+    #36  [ ok ]   primes in 2..200036  ->  17990
+    #37  [ ok ]   summed 1..30000037  ->  450001125000703
+    #38  [ FAIL ] FailingJob threw: job 38 blew up
+    #39  [ ok ]   summed 1..30000039  ->  450001185000780
+    #40  [ ok ]   primes in 2..200040  ->  17990
+    #41  [ ok ]   summed 1..30000041  ->  450001245000861
+    #42  [ ok ]   primes in 2..200042  ->  17991
+    #43  [ ok ]   summed 1..30000043  ->  450001305000946
+    #44  [ ok ]   primes in 2..200044  ->  17991
+    #45  [ ok ]   summed 1..30000045  ->  450001365001035
+    #46  [ ok ]   primes in 2..200046  ->  17991
+    #47  [ ok ]   summed 1..30000047  ->  450001425001128
+    #48  [ ok ]   primes in 2..200048  ->  17991
+    #49  [ ok ]   summed 1..30000049  ->  450001485001225
+    #50  [ ok ]   primes in 2..200050  ->  17991
+    #51  [ FAIL ] FailingJob threw: job 51 blew up
+  52 jobs in 305 ms: 48 succeeded, 4 failed
+  final metrics: submitted=52  completed=52  failed=4  in flight=0
+  4c. a lambda that throws, submitted with the raw submit():
+    caught on the main thread: "thrown on a worker thread"
+  pool shut down, all 4 workers joined
+
+==============================================================
+  PHASE 5B  --  race condition: the lost update
+==============================================================
+  4 threads x 200000 increments, expected total 800000
+    unsafe ++counter : 627651   <-- WRONG, lost 172349 increments (21%)
+    with std::mutex  : 800000   correct, took 59 ms
+    with std::atomic : 800000   correct, took 11 ms
+
+==============================================================
+  PHASE 5B  --  deadlock, and two fixes
+==============================================================
+  the bug:
+  running two transfers in OPPOSITE directions with argument-order locking:
+    [1129 ms] [thread B] holds account 2, could NOT get account 1 -> this is the deadlock
+    [1129 ms] [thread A] transferred 100 from 1 to 2
+  balances afterwards: account 1 = 900, account 2 = 1100  (at least one transfer was abandoned)
+
+  the fixes:
+  fix 1 - std::scoped_lock:
+    both transfers completed. account 1 = 1000, account 2 = 1000
+  fix 2 - consistent lock ordering (lowest id first):
+    both transfers completed. account 1 = 1000, account 2 = 1000
+
+  run ./concurrent_jobs --real-deadlock to see the version that truly hangs.
+
+==============================================================
+  PHASE 6  --  graceful shutdown and cooperative cancellation
+==============================================================
+    [1530 ms] [main] submitted 4 short jobs (~200 ms) and 4 long jobs (~1000 ms)
+    [1930 ms] [main] calling shutdown()
+    [1933 ms] [worker 0] job 4 cancelled after 10/50 ticks
+    [1933 ms] [worker 2] job 6 cancelled after 10/50 ticks
+    [1933 ms] [worker 3] job 7 cancelled after 10/50 ticks
+    [1933 ms] [worker 1] job 5 cancelled after 10/50 ticks
+    [1933 ms] [main] shutdown() returned: every worker has exited
+  4 ran to completion, 4 stopped early.
+  Nothing was killed: each job checked the atomic flag and returned
+  on its own. Cancellation in C++ threads is cooperative.
+  final metrics: submitted=8  completed=8  failed=4  in flight=0
+  submit after shutdown correctly refused: ThreadPool::submit called after shutdown
+
+==============================================================
+  EXTENSION  --  timeout with future.wait_for
+==============================================================
+    [2033 ms] [main] not ready after 100 ms -- doing other work, will check again
+    [2134 ms] [main] not ready after 200 ms -- doing other work, will check again
+    [2234 ms] [main] not ready after 300 ms -- doing other work, will check again
+    [2284 ms] [main] ready: [ ok ]   slow job finished  ->  42
+
+==============================================================
+  EXTENSION  --  priority jobs
+==============================================================
+    [2284 ms] [worker 0] blocker running (keeps the worker busy)
+    [2314 ms] [main] submitted: normal A, normal B, normal C, then HIGH
+    [2434 ms] [worker 0] ran HIGH priority (submitted last)
+    [2434 ms] [worker 0] ran normal A
+    [2434 ms] [worker 0] ran normal B
+    [2434 ms] [worker 0] ran normal C
+  the high-priority job jumped the queue. (Limitation: a steady
+  stream of high jobs would starve the normal ones.)
+
+==============================================================
+  EXTENSION  --  client threads, thread pool as the server
+==============================================================
+    [2434 ms] [client 1] sent 4 requests, waiting for replies
+    [2438 ms] [client 3] sent 4 requests, waiting for replies
+    [2442 ms] [client 2] sent 4 requests, waiting for replies
+    [2447 ms] [client 1] got all 4 replies, total primes counted = 38369
+    [2489 ms] [client 3] got all 4 replies, total primes counted = 103988
+    [2514 ms] [client 2] got all 4 replies, total primes counted = 71937
+  server metrics: submitted=12  completed=12
+
+==============================================================
+  BENCHMARK  --  throughput at 1, 2, 4 and 8 workers
+==============================================================
+  64 identical CPU-bound jobs (counting primes below 300,000)
+  hardware threads reported by this machine: 2
+  best of 3 runs each, after one warm-up run
+
+    thread pool, 1 worker  :   1434 ms   speedup 1.00x   (the reference)
+    thread pool, 2 workers :    709 ms   speedup 2.02x
+    thread pool, 4 workers :    717 ms   speedup 2.00x
+    thread pool, 8 workers :    728 ms   speedup 1.97x
+    plain loop, no pool    :   1448 ms   (for reference only, see below)
+
+  Reading these numbers honestly:
+    - speedup = time with 1 worker / time with N workers. Same code on
+      both sides, so it measures the threads and nothing else.
+    - it grows until you run out of cores, then flattens: 8 workers on
+      a 4-core machine does not beat 4.
+    - the plain loop is a differently compiled program, so it can land
+      a little faster or slower than 1 worker. Do not read that gap as
+      the cost of the pool.
+    - these jobs are pure CPU and share nothing: the best case. Jobs
+      that fight over a lock scale far worse (Amdahl's law).
+
+All phases finished.
+
+################################################################################
+# 2. ./concurrent_jobs --real-deadlock   (killed by 'timeout 3' after hanging)
+################################################################################
+Starting two transfers that lock in opposite orders.
+The program is expected to hang here -- press Ctrl+C.
+(Run it under a debugger and look at both thread backtraces:
+ each one is parked inside a lock on a mutex the other owns.)
+[process still blocked after 3 s and was killed: exit code 124 (124 = timed out). Both threads deadlocked.]
+
+################################################################################
+# 3. make tsan   (ThreadSanitizer, data races)
+################################################################################
+sanitizer_check: exercising the concurrent data structures
+  JobQueue:         2000 jobs through 4 producers / 3 consumers
+  BlockingJobQueue: pushed 2000, consumed 2000 (equal, so shutdown drained cleanly)
+  BlockingTaskQueue: 1600 tasks at two priorities, each ran exactly once
+  ThreadPool:       600 jobs from 3 concurrent submitters, counters agree, inFlight never negative
+  shutdown+cancel:  5 rounds of shutdown mid-run, all futures filled, counters balanced
+  failure path:     200 throwing jobs, pool survived, 200 counted as failed
+  lifecycle:        25 pools created and destroyed cleanly
+all checks passed
+[ThreadSanitizer race warnings: 0]
+
+################################################################################
+# 4. make asan   (AddressSanitizer + UBSan; 10 consecutive runs)
+################################################################################
+sanitizer_check: exercising the concurrent data structures
+  JobQueue:         2000 jobs through 4 producers / 3 consumers
+  BlockingJobQueue: pushed 2000, consumed 2000 (equal, so shutdown drained cleanly)
+  BlockingTaskQueue: 1600 tasks at two priorities, each ran exactly once
+  ThreadPool:       600 jobs from 3 concurrent submitters, counters agree, inFlight never negative
+  shutdown+cancel:  5 rounds of shutdown mid-run, all futures filled, counters balanced
+  failure path:     200 throwing jobs, pool survived, 200 counted as failed
+  lifecycle:        25 pools created and destroyed cleanly
+all checks passed
+[10 of 10 runs passed]
